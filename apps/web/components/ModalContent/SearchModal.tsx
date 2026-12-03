@@ -2,45 +2,33 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { useTranslation } from "next-i18next";
+import { useSession } from "next-auth/react";
 import Modal from "@/components/Modal";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { ADVANCED_SEARCH_OPERATORS } from "@/components/SearchBar";
+import {
+  addRecentSearch,
+  clearLegacyRecentSearches,
+  getRecentSearches,
+  parseRecentSearches,
+  recentSearchesStorageKey,
+  removeRecentSearch,
+  type RecentSearch,
+} from "@/lib/recentSearches";
 
 export const isAppleDevice =
   typeof navigator !== "undefined" &&
   /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
-const RECENT_SEARCHES_KEY = "recentSearches";
-const MAX_RECENT_SEARCHES = 5;
-
-type RecentSearch = {
-  query: string;
-  searchedAt: string;
-};
-
-const getRecentSearches = (): RecentSearch[] => {
-  try {
-    const stored = JSON.parse(
-      localStorage.getItem(RECENT_SEARCHES_KEY) || "[]"
-    );
-    if (!Array.isArray(stored)) return [];
-    return stored.filter((entry) => typeof entry?.query === "string");
-  } catch {
-    return [];
-  }
-};
-
-const setRecentSearches = (recents: RecentSearch[]) => {
-  localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(recents));
-};
-
 export default function SearchModal({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const router = useRouter();
+  const { data: session } = useSession();
+  const userId = session?.user?.id;
   const inputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [recents, setRecents] = useState<RecentSearch[]>(getRecentSearches);
+  const [recents, setRecents] = useState<RecentSearch[]>([]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -50,24 +38,44 @@ export default function SearchModal({ onClose }: { onClose: () => void }) {
     return () => document.removeEventListener("keydown", handler);
   }, [onClose]);
 
+  useEffect(() => {
+    // The old unscoped key may belong to a previously signed in user.
+    clearLegacyRecentSearches();
+  }, []);
+
+  useEffect(() => {
+    if (userId === undefined) {
+      setRecents([]);
+      return;
+    }
+
+    const key = recentSearchesStorageKey(userId);
+    setRecents(getRecentSearches(userId));
+
+    // Keep every tab showing the same list when one of them adds or removes.
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== key) return;
+      setRecents(parseRecentSearches(event.newValue));
+    };
+
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [userId]);
+
   const submit = (query: string) => {
     const trimmed = query.trim();
     if (!trimmed) return;
 
-    const updated = [
-      { query: trimmed, searchedAt: new Date().toISOString() },
-      ...recents.filter((entry) => entry.query !== trimmed),
-    ].slice(0, MAX_RECENT_SEARCHES);
-    setRecentSearches(updated);
+    // Read the latest list before writing so another tab's entries survive.
+    if (userId !== undefined) setRecents(addRecentSearch(userId, trimmed));
 
     router.push("/search?q=" + encodeURIComponent(trimmed));
     onClose();
   };
 
   const removeRecent = (query: string) => {
-    const updated = recents.filter((entry) => entry.query !== query);
-    setRecentSearches(updated);
-    setRecents(updated);
+    if (userId === undefined) return;
+    setRecents(removeRecentSearch(userId, query));
   };
 
   const appendOperator = (operator: string) => {

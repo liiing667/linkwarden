@@ -7,6 +7,7 @@ import Modal from "../Modal";
 import TextInput from "@/components/TextInput";
 import { Button } from "@/components/ui/button";
 import { Separator } from "../ui/separator";
+import { clearRecentSearches } from "@/lib/recentSearches";
 
 type Props = {
   onClose: Function;
@@ -52,6 +53,7 @@ export default function DeleteOwnAccountModal({ onClose }: Props) {
     toast.dismiss(load);
 
     if (response.ok) {
+      if (data?.user.id !== undefined) clearRecentSearches(data.user.id);
       signOut();
     } else {
       toast.error(message);

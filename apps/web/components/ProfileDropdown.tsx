@@ -22,6 +22,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { clearRecentSearches } from "@/lib/recentSearches";
 
 export default function ProfileDropdown({
   showName,
@@ -193,7 +194,13 @@ export default function ProfileDropdown({
         </DropdownMenuSub>
 
         <DropdownMenuItem asChild>
-          <div onClick={() => signOut()} className="whitespace-nowrap">
+          <div
+            onClick={() => {
+              if (user?.id !== undefined) clearRecentSearches(user.id);
+              signOut();
+            }}
+            className="whitespace-nowrap"
+          >
             <i className="bi-box-arrow-left" />
             {t("logout")}
           </div>
