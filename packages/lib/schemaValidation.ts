@@ -180,6 +180,24 @@ export const UpdateLinkSchema = z.object({
 
 export type UpdateLinkSchemaType = z.infer<typeof UpdateLinkSchema>;
 
+export const BulkUpdateLinksSchema = z.object({
+  links: z
+    .array(z.object({ id: z.number().int().positive() }))
+    .min(1, "Please choose valid links."),
+  removePreviousTags: z.boolean().optional().default(false),
+  newData: z
+    .object({
+      collectionId: z.number().int().positive().nullish(),
+      tags: z
+        .array(z.object({ name: z.string().trim().min(1).max(50) }))
+        .optional(),
+    })
+    .optional()
+    .default({}),
+});
+
+export type BulkUpdateLinksSchemaType = z.infer<typeof BulkUpdateLinksSchema>;
+
 export const UpdateLinkOrderSchema = z.object({
   // The link the moved one should end up directly below. Left out, the moved link
   // goes to the top of its collection.

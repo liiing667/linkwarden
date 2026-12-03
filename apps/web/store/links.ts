@@ -5,6 +5,7 @@ type LinkStore = {
   isSelected: (id: number) => boolean;
   toggleSelected: (id: number) => void;
   clearSelected: () => void;
+  removeSelected: (ids: number[]) => void;
   setSelected: (ids: number[]) => void;
   selectionCount: number;
 };
@@ -28,6 +29,18 @@ const useLinkStore = create<LinkStore>()((set, get) => ({
     }),
 
   clearSelected: () => set({ selectedIds: {}, selectionCount: 0 }),
+
+  // Drop only the links that were successfully processed (e.g. a bulk edit that
+  // partially failed); failed links stay selected for inspection and retry.
+  removeSelected: (ids) =>
+    set((state) => {
+      const next = { ...state.selectedIds };
+      for (const id of ids) delete next[id];
+      return {
+        selectedIds: next,
+        selectionCount: Object.keys(next).length,
+      };
+    }),
 
   setSelected: (ids) =>
     set(() => {

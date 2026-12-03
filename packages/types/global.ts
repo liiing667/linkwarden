@@ -226,6 +226,27 @@ export interface WorkerStats {
   };
 }
 
+// Outcome of a single link inside a cross-collection bulk edit (move / add tags).
+// The bulk endpoint reports every item separately so the UI can keep the failed
+// ones selected, prune the successful ones and offer a per-item retry.
+export interface BulkLinkUpdateItemResult {
+  id: number;
+  name: string | null;
+  url: string | null;
+  success: boolean;
+  // The status returned by the per-link update controller (200, 400, 401, 404...).
+  status: number;
+  // Human-readable failure reason (usually the server's permission/validation message).
+  message?: string;
+}
+
+export interface BulkUpdateLinksResponse {
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: BulkLinkUpdateItemResult[];
+}
+
 export type GetUserByIdResponse = Omit<User, "password"> &
   Partial<{
     subscription: Pick<Subscription, "active" | "quantity"> &

@@ -248,9 +248,12 @@ const LinkListOptions = ({
 
       {bulkEditLinksModal && (
         <BulkEditLinksModal
-          onClose={() => {
+          onClose={(keepEditMode = false) => {
             setBulkEditLinksModal(false);
-            setEditMode?.(false);
+            // When some links were rejected they stay selected inside the modal
+            // flow; closing with failures keeps multi-select mode so the retained
+            // items remain visible and actionable from the toolbar.
+            if (!keepEditMode) setEditMode?.(false);
           }}
         />
       )}

@@ -8,6 +8,7 @@ import {
 import { useMemo } from "react";
 import {
   ArchivedFormat,
+  BulkUpdateLinksResponse,
   LinkIncludingShortenedCollectionAndTags,
   LinkRequestQuery,
   MobileAuth,
@@ -1221,7 +1222,7 @@ const useBulkEditLinks = () => {
         "tags" | "collectionId"
       >;
       removePreviousTags: boolean;
-    }) => {
+    }): Promise<BulkUpdateLinksResponse> => {
       const response = await fetch("/api/v1/links", {
         method: "PUT",
         headers: {
@@ -1230,11 +1231,25 @@ const useBulkEditLinks = () => {
         body: JSON.stringify({ links, newData, removePreviousTags }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
 
-      if (!response.ok) throw new Error(data.response);
+      // The bulk endpoint answers with per-link results even when some (or all)
+      // items were rejected (HTTP 400 with a structured body). Surface the
+      // report to the modal so it can keep failed selections and render each
+      // item's outcome instead of collapsing to a generic error toast.
+      if (
+        data?.response &&
+        typeof data.response === "object" &&
+        Array.isArray((data.response as BulkUpdateLinksResponse).results)
+      ) {
+        return data.response as BulkUpdateLinksResponse;
+      }
 
-      return data.response;
+      const message =
+        typeof data?.response === "string"
+          ? data.response
+          : `Request failed with status ${response.status}`;
+      throw new Error(message);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["links"] });
