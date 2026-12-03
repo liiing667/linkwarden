@@ -250,6 +250,28 @@ export const UpdateCollectionSchema = z.object({
 
 export type UpdateCollectionSchemaType = z.infer<typeof UpdateCollectionSchema>;
 
+// A batch of parent relationships. Each move names the collection and the parent
+// it should end up under; "root" or null means the top level.
+export const CollectionParentMoveSchema = z.object({
+  id: z.number().int().positive(),
+  parentId: z
+    .union([z.number().int().positive(), z.literal("root")])
+    .nullable(),
+});
+
+export const MoveCollectionsSchema = z.object({
+  moves: z.array(CollectionParentMoveSchema).min(1),
+});
+
+export const UpdateCollectionsSchema = MoveCollectionsSchema;
+export const CollectionParentMovesSchema = MoveCollectionsSchema;
+
+export type CollectionParentMoveSchemaType = z.infer<
+  typeof CollectionParentMoveSchema
+>;
+
+export type MoveCollectionsSchemaType = z.infer<typeof MoveCollectionsSchema>;
+
 export const UpdateTagSchema = z.object({
   name: z.string().trim().max(50),
 });

@@ -11,11 +11,20 @@ export type CollectionGridSection = {
   collections: CollectionIncludingMembersAndLinkCount[];
   // Space between cards, in px, across and down.
   gap: number;
+  selectable?: boolean;
+  selectedIds?: number[];
+  onSelect?: (id: number) => void;
 };
 
 type Row = { key: string; paddingBottom: number } & (
   | { header: ReactNode }
-  | { collections: CollectionIncludingMembersAndLinkCount[]; gap: number }
+  | {
+      collections: CollectionIncludingMembersAndLinkCount[];
+      gap: number;
+      selectable?: boolean;
+      selectedIds?: number[];
+      onSelect?: (id: number) => void;
+    }
 );
 
 // Space after a section, the page's gap-5.
@@ -62,6 +71,9 @@ export default function CollectionGrid({
           key: `${sectionIndex}-${columns}-${i}`,
           collections: section.collections.slice(i, i + columns),
           gap: section.gap,
+          selectable: section.selectable,
+          selectedIds: section.selectedIds,
+          onSelect: section.onSelect,
           paddingBottom: section.gap,
         });
 
@@ -96,7 +108,13 @@ export default function CollectionGrid({
               style={{ gap: row.gap }}
             >
               {row.collections.map((collection) => (
-                <CollectionCard key={collection.id} collection={collection} />
+                <CollectionCard
+                  key={collection.id}
+                  collection={collection}
+                  selectable={row.selectable}
+                  selected={row.selectedIds?.includes(collection.id as number)}
+                  onSelect={row.onSelect}
+                />
               ))}
             </div>
           )}

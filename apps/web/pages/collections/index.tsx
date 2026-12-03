@@ -19,11 +19,15 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { NextPageWithLayout } from "../_app";
+import MoveCollectionsModal from "@/components/ModalContent/MoveCollectionsModal";
 
 const Page: NextPageWithLayout = () => {
   const { t } = useTranslation();
   const { data: collections = [], isLoading } = useCollections();
   const [sortBy, setSortBy] = useState<Sort>(Sort.DateNewestFirst);
+  const [editMode, setEditMode] = useState(false);
+  const [selectedCollections, setSelectedCollections] = useState<number[]>([]);
+  const [moveCollectionsModal, setMoveCollectionsModal] = useState(false);
 
   const { data } = useSession();
 
@@ -55,13 +59,30 @@ const Page: NextPageWithLayout = () => {
 
   const userId = data?.user.id;
 
+  const ownedRootCollections = useMemo(
+    () =>
+      sortedCollections.filter(
+        (e) => e.ownerId === userId && e.parentId === null
+      ),
+    [sortedCollections, userId]
+  );
+
+  const toggleSelection = (id: number) => {
+    setSelectedCollections((current) =>
+      current.includes(id)
+        ? current.filter((collectionId) => collectionId !== id)
+        : [...current, id]
+    );
+  };
+
   const sections = useMemo<CollectionGridSection[]>(
     () => [
       {
-        collections: sortedCollections.filter(
-          (e) => e.ownerId === userId && e.parentId === null
-        ),
+        collections: ownedRootCollections,
         gap: 12,
+        selectable: editMode,
+        selectedIds: selectedCollections,
+        onSelect: toggleSelection,
       },
       {
         header: (
@@ -75,7 +96,14 @@ const Page: NextPageWithLayout = () => {
         gap: 20,
       },
     ],
-    [sortedCollections, userId, t]
+    [
+      sortedCollections,
+      userId,
+      t,
+      ownedRootCollections,
+      editMode,
+      selectedCollections,
+    ]
   );
 
   const [newCollectionModal, setNewCollectionModal] = useState(false);
@@ -105,6 +133,30 @@ const Page: NextPageWithLayout = () => {
               </TooltipContent>
             </Tooltip>
           </TooltipProvider>
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title={t("edit")}
+                  aria-label={t("edit")}
+                  onClick={() => {
+                    setEditMode((current) => !current);
+                    setSelectedCollections([]);
+                  }}
+                  className={
+                    editMode ? "bg-primary/20 hover:bg-primary/20" : ""
+                  }
+                >
+                  <i className="bi-pencil-fill text-neutral text-xl" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                <p>{t("edit")}</p>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         </div>
         <div className="flex gap-3 justify-end">
           <div className="relative mt-2">
@@ -112,6 +164,61 @@ const Page: NextPageWithLayout = () => {
           </div>
         </div>
       </div>
+
+      {editMode && ownedRootCollections.length > 0 && (
+        <div className="w-full flex justify-between items-center min-h-[32px]">
+          <div className="flex gap-3 ml-3">
+            <input
+              type="checkbox"
+              className="checkbox checkbox-primary"
+              onChange={() => {
+                if (selectedCollections.length === ownedRootCollections.length)
+                  setSelectedCollections([]);
+                else
+                  setSelectedCollections(
+                    ownedRootCollections.map(
+                      (collection) => collection.id as number
+                    )
+                  );
+              }}
+              checked={
+                selectedCollections.length === ownedRootCollections.length &&
+                ownedRootCollections.length > 0
+              }
+            />
+            {selectedCollections.length > 0 ? (
+              <span>
+                {selectedCollections.length === 1
+                  ? t("collection_selected")
+                  : t("collections_selected", {
+                      count: selectedCollections.length,
+                    })}
+              </span>
+            ) : (
+              <span>{t("nothing_selected")}</span>
+            )}
+          </div>
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  disabled={selectedCollections.length === 0}
+                  title={t("move_to_collection")}
+                  aria-label={t("move_to_collection")}
+                  onClick={() => setMoveCollectionsModal(true)}
+                >
+                  <i className="bi-folder-symlink text-neutral text-xl" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>{t("move_to_collection")}</p>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        </div>
+      )}
 
       {!isLoading && collections && !collections[0] ? (
         <div
@@ -138,6 +245,13 @@ const Page: NextPageWithLayout = () => {
       )}
       {newCollectionModal && (
         <NewCollectionModal onClose={() => setNewCollectionModal(false)} />
+      )}
+      {moveCollectionsModal && (
+        <MoveCollectionsModal
+          onClose={() => setMoveCollectionsModal(false)}
+          selectedCollections={selectedCollections}
+          setSelectedCollections={setSelectedCollections}
+        />
       )}
     </div>
   );

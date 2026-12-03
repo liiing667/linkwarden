@@ -26,6 +26,7 @@ let prisma: typeof import("@linkwarden/prisma").prisma;
 let postCollection: typeof import("./postCollection").default;
 let updateCollection: typeof import("./collectionId/updateCollectionById").default;
 let deleteCollection: typeof import("./collectionId/deleteCollectionById").default;
+let moveCollections: typeof import("./moveCollections").default;
 
 const createdUserIds: number[] = [];
 
@@ -105,6 +106,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         .default;
       deleteCollection = (await import("./collectionId/deleteCollectionById"))
         .default;
+      moveCollections = (await import("./moveCollections")).default;
     });
 
     // A failure queued with mockRejectedValueOnce that a test never reached
@@ -287,9 +289,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         expect(await parentOf(b.id)).toBe(a.id);
       });
 
-      // Known gap: each move checks the tree before the other one is saved, so
-      // both pass and the cycle is saved. Turn this on once moves are serialized.
-      it.skip("doesn't save a cycle when two opposite moves arrive together", async () => {
+      it("doesn't save a cycle when two opposite moves arrive together", async () => {
         const owner = await createUser("race");
         const a = await create(owner.id);
         const b = await create(owner.id);
@@ -329,6 +329,122 @@ describe.skipIf(!process.env.DATABASE_URL)(
         );
 
         expect(moved.status).toBe(401);
+        expect(await parentOf(a.id)).toBeNull();
+      });
+    });
+
+    describe("moving several collections at once", () => {
+      const moveMany = (
+        userId: number,
+        moves: { id: number; parentId: number | "root" | null }[]
+      ) => settles(moveCollections(userId, moves));
+
+      it("moves every collection in the batch under the same parent", async () => {
+        const owner = await createUser("batch-move");
+        const a = await create(owner.id);
+        const b = await create(owner.id);
+        const parent = await create(owner.id);
+
+        const moved = await moveMany(owner.id, [
+          { id: a.id, parentId: parent.id },
+          { id: b.id, parentId: parent.id },
+        ]);
+
+        expect(moved.status).toBe(200);
+        expect(await parentOf(a.id)).toBe(parent.id);
+        expect(await parentOf(b.id)).toBe(parent.id);
+      });
+
+      it("keeps the whole tree when one move in the batch would close a cycle", async () => {
+        const owner = await createUser("batch-cycle");
+        const a = await create(owner.id);
+        const b = await create(owner.id);
+        const c = await create(owner.id);
+
+        // a -> b is fine on its own, but b -> a closes a cycle. Neither may be
+        // saved when the batch fails.
+        const moved = await moveMany(owner.id, [
+          { id: a.id, parentId: b.id },
+          { id: b.id, parentId: a.id },
+        ]);
+
+        expect(moved.status).toBe(400);
+        expect(await parentOf(a.id)).toBeNull();
+        expect(await parentOf(b.id)).toBeNull();
+        expect(await parentOf(c.id)).toBeNull();
+      });
+
+      it("keeps the whole tree when a parent in the batch belongs to another member", async () => {
+        const owner = await createUser("batch-parent-owner");
+        const other = await createUser("batch-parent-other");
+        const a = await create(owner.id);
+        const b = await create(owner.id);
+        const theirs = await create(other.id);
+
+        const moved = await moveMany(owner.id, [
+          { id: a.id, parentId: b.id },
+          { id: b.id, parentId: theirs.id },
+        ]);
+
+        expect(moved.status).toBe(403);
+        expect(await parentOf(a.id)).toBeNull();
+        expect(await parentOf(b.id)).toBeNull();
+      });
+
+      it("keeps the whole tree when one collection belongs to another member", async () => {
+        const owner = await createUser("batch-member-owner");
+        const member = await createUser("batch-member");
+        const a = await create(owner.id);
+        const shared = await create(member.id);
+        await prisma.usersAndCollections.create({
+          data: { userId: owner.id, collectionId: shared.id, ...admin },
+        });
+
+        // The owner can see `shared` as a member, but can't move it.
+        const moved = await moveMany(owner.id, [
+          { id: a.id, parentId: shared.id },
+          { id: shared.id, parentId: a.id },
+        ]);
+
+        expect(moved.status).toBe(401);
+        expect(await parentOf(a.id)).toBeNull();
+        expect(await parentOf(shared.id)).toBeNull();
+      });
+
+      it("accepts a batch wrapped in `moves` and a target `root`", async () => {
+        const owner = await createUser("batch-wrapper");
+        const a = await create(owner.id);
+        const b = await create(owner.id);
+        const parent = await create(owner.id);
+        await setParent(a.id, parent.id);
+        await setParent(b.id, parent.id);
+
+        const moved = await settles(
+          moveCollections(owner.id, {
+            moves: [
+              { id: a.id, parentId: "root" },
+              { id: b.id, parentId: "root" },
+            ],
+          })
+        );
+
+        expect(moved.status).toBe(200);
+        expect(await parentOf(a.id)).toBeNull();
+        expect(await parentOf(b.id)).toBeNull();
+      });
+
+      it("refuses a batch that gives one collection two different parents", async () => {
+        const owner = await createUser("batch-conflict");
+        const a = await create(owner.id);
+        const b = await create(owner.id);
+        const c = await create(owner.id);
+
+        const moved = await moveMany(owner.id, [
+          { id: a.id, parentId: b.id },
+          { id: a.id, parentId: c.id },
+        ]);
+
+        expect(moved.status).toBe(400);
         expect(await parentOf(a.id)).toBeNull();
       });
     });

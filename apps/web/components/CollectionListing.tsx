@@ -17,7 +17,7 @@ import toast from "react-hot-toast";
 import { useTranslation } from "next-i18next";
 import {
   useCollections,
-  useUpdateCollection,
+  useMoveCollections,
 } from "@linkwarden/router/collections";
 import { useUpdateUser, useUser } from "@linkwarden/router/user";
 import Icon from "./Icon";
@@ -43,8 +43,8 @@ const isViewAll = (data: ExtendedTreeItem["data"]): data is ViewAllItemData =>
 const CollectionListing = () => {
   const { active: droppableActive } = useDndContext();
   const { t } = useTranslation();
-  const updateCollection = useUpdateCollection();
-  const { data: collections = [], isLoading } = useCollections();
+  const moveCollections = useMoveCollections();
+  const { data: collections = [], isLoading, refetch } = useCollections();
 
   const { data: user } = useUser();
   const updateUser = useUpdateUser();
@@ -52,6 +52,9 @@ const CollectionListing = () => {
   const router = useRouter();
 
   const [tree, setTree] = useState<TreeData | undefined>();
+  const [selectedCollectionIds, setSelectedCollectionIds] = useState<number[]>(
+    []
+  );
 
   const initialTree = useMemo(() => {
     if (collections.length > 0) {
@@ -126,6 +129,14 @@ const CollectionListing = () => {
       mutateTree(currentTree as TreeData, movedCollectionId, {
         isExpanded: false,
       })
+    );
+  };
+
+  const toggleCollectionSelection = (collectionId: number) => {
+    setSelectedCollectionIds((current) =>
+      current.includes(collectionId)
+        ? current.filter((id) => id !== collectionId)
+        : [...current, collectionId]
     );
   };
 
@@ -222,19 +233,34 @@ const CollectionListing = () => {
     // Nothing can be dropped into the "View All" row.
     if (destination.parentId === VIEW_ALL_ID) return;
 
+    // The tree is updated optimistically. Keep a copy so a rejected batch can
+    // put the original hierarchy back immediately instead of leaving the
+    // half-applied tree on screen.
+    const treeBeforeMove = JSON.parse(JSON.stringify(tree)) as TreeData;
+
     const movedCollectionId = Number(
       tree.items[source.parentId].children[source.index]
     );
-
-    const movedCollection = collections.find((c) => c.id === movedCollectionId);
 
     const destinationCollection = collections.find(
       (c) => c.id === Number(destination.parentId)
     );
 
+    // A Ctrl/Cmd-click adds a collection to the selection. Dragging one of the
+    // selected collections carries the whole selection in the same request, so
+    // the server can validate and save all of them together.
+    const collectionIdsToMove = selectedCollectionIds.includes(
+      movedCollectionId
+    )
+      ? selectedCollectionIds
+      : [movedCollectionId];
+
+    const collectionsToMove = collectionIdsToMove.map((id) =>
+      collections.find((c) => c.id === id)
+    );
+
     if (
-      (movedCollection?.ownerId !== user?.id &&
-        destination.parentId !== source.parentId) ||
+      collectionsToMove.some((c) => !c || c.ownerId !== user?.id) ||
       (destinationCollection?.ownerId !== user?.id &&
         destination.parentId !== "root")
     ) {
@@ -251,22 +277,27 @@ const CollectionListing = () => {
     );
 
     if (source.parentId !== destination.parentId) {
-      await updateCollection.mutateAsync(
-        {
-          ...movedCollection,
-          parentId:
-            destination.parentId && destination.parentId !== "root"
-              ? Number(destination.parentId)
-              : destination.parentId === "root"
-                ? "root"
-                : null,
-        },
-        {
-          onError: (error) => {
-            toast.error(error.message);
-          },
-        }
-      );
+      const parentId =
+        destination.parentId && destination.parentId !== "root"
+          ? Number(destination.parentId)
+          : destination.parentId === "root"
+            ? "root"
+            : null;
+
+      try {
+        await moveCollections.mutateAsync(
+          collectionIdsToMove.map((id) => ({ id, parentId }))
+        );
+
+        setSelectedCollectionIds([]);
+      } catch (error: any) {
+        // The server didn't change anything. Refetch so the sidebar shows the
+        // tree that is actually saved instead of the optimistic one.
+        toast.error(error.message);
+        setTree(treeBeforeMove);
+        await refetch();
+        return;
+      }
     }
 
     // The tree only holds the first SIDEBAR_ROOT_LIMIT top-level collections, so
@@ -277,15 +308,19 @@ const CollectionListing = () => {
     );
     const inTree = new Set(treeOrder);
 
-    await updateUser.mutateAsync({
-      ...user,
-      collectionOrder: [
-        ...treeOrder,
-        ...(user?.collectionOrder ?? []).filter(
-          (id: number) => !inTree.has(id)
-        ),
-      ],
-    });
+    // A multi-collection move changes more than the dragged item's place in the
+    // tree, so leave the order to the refreshed collection list.
+    if (collectionIdsToMove.length === 1) {
+      await updateUser.mutateAsync({
+        ...user,
+        collectionOrder: [
+          ...treeOrder,
+          ...(user?.collectionOrder ?? []).filter(
+            (id: number) => !inTree.has(id)
+          ),
+        ],
+      });
+    }
   };
 
   if (isLoading) {
@@ -307,7 +342,13 @@ const CollectionListing = () => {
       <Tree
         tree={tree}
         renderItem={(itemProps) =>
-          renderItem({ ...itemProps }, router.asPath, droppableActive)
+          renderItem(
+            { ...itemProps },
+            router.asPath,
+            droppableActive,
+            selectedCollectionIds,
+            toggleCollectionSelection
+          )
         }
         onExpand={onExpand}
         onCollapse={onCollapse}
@@ -323,7 +364,9 @@ export default CollectionListing;
 const renderItem = (
   { item, onExpand, onCollapse, provided }: RenderItemParams,
   currentPath: string,
-  droppableActive: Active | null
+  droppableActive: Active | null,
+  selectedCollectionIds: number[],
+  onSelect: (id: number) => void
 ) => {
   if (isViewAll(item.data)) {
     return (
@@ -343,6 +386,7 @@ const renderItem = (
   }
 
   const collection = item.data;
+  const selected = selectedCollectionIds.includes(collection.id as number);
 
   return (
     <Droppable
@@ -375,9 +419,20 @@ const renderItem = (
             href={`/collections/${collection.id}`}
             className="w-full"
             {...provided.dragHandleProps}
+            onClick={(event) => {
+              // A Ctrl/Cmd/Shift-click selects several collections to move
+              // together instead of opening this one.
+              if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                event.preventDefault();
+                event.stopPropagation();
+                onSelect(collection.id as number);
+              }
+            }}
           >
             <div
-              className={`cursor-pointer flex items-center gap-2 w-full pl-5 rounded-md`}
+              className={`cursor-pointer flex items-center gap-2 w-full pl-5 rounded-md ${
+                selected ? "bg-primary/20 ring-1 ring-primary/40" : ""
+              }`}
             >
               {collection.icon ? (
                 <Icon

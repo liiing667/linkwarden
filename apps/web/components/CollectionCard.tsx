@@ -16,11 +16,19 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { cn } from "@linkwarden/lib/utils";
 
 export default function CollectionCard({
   collection,
+  selectable = false,
+  selected = false,
+  onSelect,
 }: {
   collection: CollectionIncludingMembersAndLinkCount;
+  selectable?: boolean;
+  selected?: boolean;
+  onSelect?: (id: number) => void;
 }) {
   const { t } = useTranslation();
   const { data: user } = useUser();
@@ -51,6 +59,16 @@ export default function CollectionCard({
 
   return (
     <div className="relative">
+      {selectable && (
+        <div className="absolute top-3 left-3 z-20 rounded-md bg-base-100/90 p-1">
+          <Checkbox
+            checked={selected}
+            onCheckedChange={() => onSelect?.(collection.id as number)}
+            aria-label={collection.name}
+          />
+        </div>
+      )}
+
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -143,7 +161,12 @@ export default function CollectionCard({
             user?.theme === "dark" ? "oklch(var(--b2))" : "oklch(var(--b2))"
           } 100%)`,
         }}
-        className="card card-compact shadow-md hover:shadow-none transition-shadow duration-200 border border-neutral-content"
+        className={cn(
+          "card card-compact shadow-md hover:shadow-none transition-shadow duration-200 border",
+          selected
+            ? "border-primary ring-2 ring-primary/30"
+            : "border-neutral-content"
+        )}
       >
         <div className="card-body flex flex-col justify-between min-h-[9rem]">
           <div className="flex justify-between">

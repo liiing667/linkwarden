@@ -177,6 +177,51 @@ const useUpdateCollection = () => {
   });
 };
 
+const useMoveCollections = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (
+      moves:
+        | { id: number; parentId: number | "root" | null }[]
+        | { moves: { id: number; parentId: number | "root" | null }[] }
+    ) => {
+      const response = await fetch(`/api/v1/collections`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(Array.isArray(moves) ? { moves } : moves),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) throw new Error(data.response);
+
+      return data.response;
+    },
+    onSuccess: (data) => {
+      // The API returns the collections it moved, already including their new
+      // parents. The rest of the tree is unchanged.
+      if (!Array.isArray(data)) return;
+
+      queryClient.setQueryData(["collections"], (oldData: any) => {
+        if (!Array.isArray(oldData)) return oldData;
+
+        const updatedById = new Map(
+          data.map((collection: any) => [collection.id, collection])
+        );
+
+        return oldData.map(
+          (collection: any) => updatedById.get(collection.id) ?? collection
+        );
+      });
+    },
+  });
+};
+
+const useUpdateCollections = useMoveCollections;
+
 const useDeleteCollection = ({
   auth,
   Alert,
@@ -224,8 +269,8 @@ const useDeleteCollection = ({
       );
       const isOwner = Boolean(
         targetCollection?.ownerId != null &&
-          user?.id != null &&
-          targetCollection.ownerId === user.id
+        user?.id != null &&
+        targetCollection.ownerId === user.id
       );
       const collectionIdsToRemove = isOwner
         ? getCollectionSubtreeIds(previousCollections, id)
@@ -278,5 +323,7 @@ export {
   useCollections,
   useCreateCollection,
   useUpdateCollection,
+  useMoveCollections,
+  useUpdateCollections,
   useDeleteCollection,
 };

@@ -1,16 +1,31 @@
 import { prisma } from "@linkwarden/prisma";
 import getPermission from "@/lib/api/getPermission";
-import getCollectionAncestorIds from "@/lib/api/getCollectionAncestorIds";
+import {
+  applyCollectionParentMoves,
+  CollectionTreeError,
+  lockCollectionTree,
+  type CollectionParentMove,
+} from "@/lib/api/collectionTreeMoves";
 import {
   UpdateCollectionSchema,
   UpdateCollectionSchemaType,
 } from "@linkwarden/lib/schemaValidation";
+import moveCollections from "../moveCollections";
 
 export default async function updateCollection(
   userId: number,
   collectionId: number,
   body: UpdateCollectionSchemaType
 ) {
+  // Callers that send a batch through the per-collection route still get the
+  // all-or-nothing behaviour.
+  if (
+    Array.isArray(body) ||
+    (body && typeof body === "object" && Array.isArray((body as any).moves))
+  ) {
+    return await moveCollections(userId, body);
+  }
+
   // Prisma drops the fraction from an id, so 12.5 would update collection 12
   // while the cycle check below still compares it as 12.5
   if (!collectionId || !Number.isInteger(collectionId))
@@ -37,39 +52,19 @@ export default async function updateCollection(
   if (!(collectionIsAccessible?.ownerId === userId))
     return { response: "Collection is not accessible.", status: 401 };
 
-  if (data.parentId) {
-    if (data.parentId !== "root") {
-      const findParentCollection = await prisma.collection.findUnique({
-        where: {
-          id: data.parentId,
-        },
-        select: {
-          ownerId: true,
-        },
-      });
+  // `null` means "leave the parent alone" for the edit modals; only `"root"` and
+  // a collection id are moves. Validation happens inside the transaction below,
+  // against the tree the move would produce, and under the same lock as batch
+  // moves so two moves can't both pass the cycle check.
+  let parentMove: CollectionParentMove | undefined;
 
-      if (
-        findParentCollection?.ownerId !== userId ||
-        typeof data.parentId !== "number"
-      )
-        return {
-          response: "You are not authorized to create a sub-collection here.",
-          status: 403,
-        };
+  if (data.parentId === "root" || typeof data.parentId === "number") {
+    const parentId = data.parentId === "root" ? null : data.parentId;
 
-      // A move under this collection or one of its sub-collections would put it
-      // inside itself, and every walk up the tree would loop forever. Edits send
-      // the parent the collection already has, which isn't a move, so they skip
-      // this and still work on a collection saved in a cycle before.
-      if (
-        data.parentId !== collectionIsAccessible.parentId &&
-        (await getCollectionAncestorIds(data.parentId)).has(collectionId)
-      )
-        return {
-          response:
-            "A collection can't be moved into itself or one of its sub-collections.",
-          status: 400,
-        };
+    // The edit modals send the collection's current parent along with every
+    // change. That isn't a move, so it needs no tree validation.
+    if (parentId !== collectionIsAccessible.parentId) {
+      parentMove = { id: collectionId, parentId };
     }
   }
 
@@ -79,126 +74,134 @@ export default async function updateCollection(
       e.userId !== collectionIsAccessible.ownerId
   );
 
-  const updatedCollection = await prisma.$transaction(async () => {
-    if (data.propagateToSubcollections) {
-      const getAllSubCollections = async (
-        parentId: number
-      ): Promise<{ id: number; ownerId: number }[]> => {
-        const result: { id: number; ownerId: number }[] = [];
+  let updatedCollection: any;
 
-        let frontier: number[] = [parentId];
+  try {
+    updatedCollection = await prisma.$transaction(
+      async (tx) => {
+        await lockCollectionTree(tx, userId);
 
-        const seen = new Set<number>(frontier);
+        if (parentMove) {
+          await applyCollectionParentMoves(tx, userId, [parentMove]);
+        }
 
-        while (frontier.length > 0) {
-          const children = await prisma.collection.findMany({
-            where: { parentId: { in: frontier } },
-            select: { id: true, ownerId: true },
-          });
+        if (data.propagateToSubcollections) {
+          const getAllSubCollections = async (
+            parentId: number
+          ): Promise<{ id: number; ownerId: number }[]> => {
+            const result: { id: number; ownerId: number }[] = [];
 
-          // Only unseen children go on, or a parent cycle would loop here forever
-          frontier = [];
+            let frontier: number[] = [parentId];
 
-          for (const child of children) {
-            if (seen.has(child.id)) continue;
-            seen.add(child.id);
-            result.push(child);
-            frontier.push(child.id);
+            const seen = new Set<number>(frontier);
+
+            while (frontier.length > 0) {
+              const children = await tx.collection.findMany({
+                where: { parentId: { in: frontier } },
+                select: { id: true, ownerId: true },
+              });
+
+              // Only unseen children go on, or a parent cycle would loop here forever
+              frontier = [];
+
+              for (const child of children) {
+                if (seen.has(child.id)) continue;
+                seen.add(child.id);
+                result.push(child);
+                frontier.push(child.id);
+              }
+            }
+
+            return result;
+          };
+
+          const subCollections = await getAllSubCollections(collectionId);
+
+          for (const sub of subCollections) {
+            await tx.usersAndCollections.deleteMany({
+              where: { collectionId: sub.id },
+            });
+
+            const subMembers = uniqueMembers.filter(
+              (m) => m.userId !== sub.ownerId
+            );
+
+            if (subMembers.length > 0) {
+              await tx.usersAndCollections.createMany({
+                data: subMembers.map((e) => ({
+                  userId: e.userId,
+                  collectionId: sub.id,
+                  canCreate: e.canCreate,
+                  canUpdate: e.canUpdate,
+                  canDelete: e.canDelete,
+                })),
+              });
+            }
           }
         }
 
-        return result;
-      };
-
-      const subCollections = await getAllSubCollections(collectionId);
-
-      for (const sub of subCollections) {
-        await prisma.usersAndCollections.deleteMany({
-          where: { collectionId: sub.id },
+        await tx.usersAndCollections.deleteMany({
+          where: {
+            collection: {
+              id: collectionId,
+            },
+          },
         });
 
-        const subMembers = uniqueMembers.filter(
-          (m) => m.userId !== sub.ownerId
-        );
-
-        if (subMembers.length > 0) {
-          await prisma.usersAndCollections.createMany({
-            data: subMembers.map((e) => ({
-              userId: e.userId,
-              collectionId: sub.id,
-              canCreate: e.canCreate,
-              canUpdate: e.canUpdate,
-              canDelete: e.canDelete,
-            })),
-          });
-        }
-      }
-    }
-
-    await prisma.usersAndCollections.deleteMany({
-      where: {
-        collection: {
-          id: collectionId,
-        },
-      },
-    });
-
-    return await prisma.collection.update({
-      where: {
-        id: collectionId,
-      },
-      data: {
-        name: data.name.trim(),
-        description: data.description,
-        color: data.color,
-        icon: data.icon,
-        iconWeight: data.iconWeight,
-        isPublic: data.isPublic,
-        parent:
-          data.parentId && data.parentId !== "root"
-            ? {
-                connect: {
-                  id: data.parentId,
-                },
-              }
-            : data.parentId === "root"
-              ? {
-                  disconnect: true,
-                }
-              : undefined,
-        members: {
-          create: uniqueMembers.map((e) => ({
-            user: { connect: { id: e.userId } },
-            canCreate: e.canCreate,
-            canUpdate: e.canUpdate,
-            canDelete: e.canDelete,
-          })),
-        },
-      },
-      include: {
-        _count: {
-          select: { links: true },
-        },
-        links: {
-          select: {
-            id: true,
+        return await tx.collection.update({
+          where: {
+            id: collectionId,
           },
-        },
-        members: {
+          data: {
+            name: data.name.trim(),
+            description: data.description,
+            color: data.color,
+            icon: data.icon,
+            iconWeight: data.iconWeight,
+            isPublic: data.isPublic,
+            parentId: parentMove ? parentMove.parentId : undefined,
+            members: {
+              create: uniqueMembers.map((e) => ({
+                user: { connect: { id: e.userId } },
+                canCreate: e.canCreate,
+                canUpdate: e.canUpdate,
+                canDelete: e.canDelete,
+              })),
+            },
+          },
           include: {
-            user: {
+            _count: {
+              select: { links: true },
+            },
+            links: {
               select: {
-                image: true,
-                username: true,
-                name: true,
                 id: true,
               },
             },
+            members: {
+              include: {
+                user: {
+                  select: {
+                    image: true,
+                    username: true,
+                    name: true,
+                    id: true,
+                  },
+                },
+              },
+            },
           },
-        },
+        });
       },
-    });
-  });
+      { maxWait: 10000, timeout: 15000 }
+    );
+  } catch (error) {
+    if (error instanceof CollectionTreeError) {
+      return { response: error.message, status: error.status };
+    }
+
+    throw error;
+  }
 
   const { links, ...dataResponse } = updatedCollection;
 
