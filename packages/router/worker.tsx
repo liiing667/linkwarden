@@ -17,6 +17,8 @@ const useWorker = () => {
       return data.data as WorkerStats;
     },
     enabled: status === "authenticated",
+    // The admin page is a live view of the persisted cursor and batch.
+    refetchInterval: 5000,
   });
 };
 

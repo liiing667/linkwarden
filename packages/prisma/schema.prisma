@@ -78,6 +78,24 @@ model User {
   updatedAt               DateTime              @default(now()) @updatedAt
 }
 
+// Persistent cursor for the worker's round-robin link scheduler. One row per
+// job mode ("links" for preservation, "tags" for auto-tagging). Keeping the
+// cursor and the current batch here is what lets a restarted worker resume the
+// same batch instead of starting over at the first user.
+model WorkerState {
+  id               Int       @id @default(autoincrement())
+  mode             String    @unique
+  cursorUserId     Int?
+  batchId          String?
+  batchStartedAt   DateTime?
+  batchCompletedAt DateTime?
+  batchTarget      Int       @default(0)
+  batchLinkIds     Json      @default("[]")
+  batchUserIds     Json      @default("[]")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
 enum Theme {
   dark
   light

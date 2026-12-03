@@ -1,5 +1,6 @@
 import { MEILI_INDEX_VERSION } from "@linkwarden/lib/constants";
 import { prisma } from "@linkwarden/prisma";
+import { getWorkerScheduleStats } from "@linkwarden/lib/workerSchedule";
 import { WorkerStats } from "@linkwarden/types/global";
 
 export default async function getWorkerStats(userId: number) {
@@ -48,11 +49,25 @@ export default async function getWorkerStats(userId: number) {
     },
   });
 
+  // The admin page reads the persisted cursor and the links claimed for the
+  // current batch, so the numbers are the same before and after a worker
+  // restart. They describe real progress rather than a fresh zeroed batch.
+  const schedule = await getWorkerScheduleStats("links");
+
   const data: WorkerStats = {
     link: {
       pending: linkPending,
       done: linkDone,
       failed: linkFailed,
+      rotation: schedule.rotation,
+      batch: schedule.batch,
+      rotationUserId: schedule.rotation.lastUserId,
+      rotationNextUserId: schedule.rotation.nextUserId,
+      batchTotal: schedule.batch.total,
+      batchProcessed: schedule.batch.processed,
+      batchPending: schedule.batch.pending,
+      batchFailed: schedule.batch.failed,
+      batchPercent: schedule.batch.percent,
     },
     search: {
       pending: searchPending,

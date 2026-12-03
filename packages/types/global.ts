@@ -214,11 +214,67 @@ export interface MobileData {
   offlineEnabled: boolean;
 }
 
+export interface WorkerRotationPosition {
+  /** The last user the rotation served. Persisted, so it survives a restart. */
+  lastUserId: number | null;
+  /** The user that will be served first by the next batch. */
+  nextUserId: number | null;
+  /** Alias of lastUserId. */
+  lastUser: number | null;
+  /** Alias of nextUserId. */
+  nextUser: number | null;
+  /** Alias of lastUserId, for display as the rotation's resting position. */
+  position: number | null;
+  /** Alias of lastUserId. */
+  cursor: number | null;
+  updatedAt: string | null;
+}
+
+export interface WorkerBatchProgress {
+  id: string | null;
+  /** Alias of id. */
+  batchId: string | null;
+  /** Links claimed by the batch. */
+  total: number;
+  size: number;
+  /** Links in the batch that no longer need work (preserved or tagged). */
+  processed: number;
+  /** Alias of processed. */
+  completed: number;
+  /** Alias of processed. */
+  done: number;
+  /** Links in the batch that still need work. */
+  pending: number;
+  /** Alias of pending. */
+  remaining: number;
+  /** Processed links that finished with no usable preservation. */
+  failed: number;
+  /** 0-100. */
+  percent: number;
+  /** Alias of percent. */
+  progress: number;
+  state: "idle" | "active" | "complete";
+  /** Alias of state. */
+  status: "idle" | "active" | "complete";
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
 export interface WorkerStats {
   link: {
     pending: number;
     done: number;
     failed: number;
+    rotation: WorkerRotationPosition;
+    batch: WorkerBatchProgress;
+    // Convenience aliases for the admin page and API consumers.
+    rotationUserId: number | null;
+    rotationNextUserId: number | null;
+    batchTotal: number;
+    batchProcessed: number;
+    batchPending: number;
+    batchFailed: number;
+    batchPercent: number;
   };
   search: {
     pending: number;

@@ -90,14 +90,61 @@ const Page: NextPageWithLayout = () => {
           <div className="mt-3 flex gap-3">
             <div className="flex gap-1 border border-warning bg-warning/20 rounded-md px-2 py-1 w-max">
               <i className="bi-hourglass-split text-warning text-xl" />
-              <p>{workerStats.data?.link.pending}</p>
+              <p data-testid="worker-pending">
+                {workerStats.data?.link.pending}
+              </p>
               <p>{t("pending")}</p>
             </div>
 
             <div className="flex gap-1 border border-success bg-success/20 rounded-md px-2 py-1 w-max">
               <i className="bi-check2 text-success text-xl" />
-              <p>{workerStats.data?.link.done}</p>
+              <p data-testid="worker-done">{workerStats.data?.link.done}</p>
               <p>{t("done")}</p>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-3">
+            <div
+              className="flex flex-col border border-info bg-info/20 rounded-md px-3 py-2"
+              data-testid="worker-rotation-position"
+              data-user-id={String(
+                workerStats.data?.link.rotation?.lastUserId ?? ""
+              )}
+            >
+              <p className="text-sm">
+                {t("worker_rotation_position")}:{" "}
+                <span data-testid="worker-rotation-user">
+                  {workerStats.data?.link.rotation?.lastUserId ?? t("none")}
+                </span>
+              </p>
+              <p className="text-sm">
+                {t("worker_next_user")}:{" "}
+                {workerStats.data?.link.rotation?.nextUserId ?? t("none")}
+              </p>
+            </div>
+
+            <div
+              className="flex flex-col border border-info bg-info/20 rounded-md px-3 py-2"
+              data-testid="worker-batch-progress"
+              data-processed={String(
+                workerStats.data?.link.batch?.processed ?? 0
+              )}
+              data-total={String(workerStats.data?.link.batch?.total ?? 0)}
+            >
+              <p className="text-sm">
+                {t("worker_batch_progress")}:{" "}
+                <span data-testid="worker-batch-count">
+                  {workerStats.data?.link.batch?.processed ?? 0}/
+                  {workerStats.data?.link.batch?.total ?? 0}
+                </span>
+              </p>
+              <p className="text-sm">
+                {t("worker_batch_pending")}:{" "}
+                {workerStats.data?.link.batch?.pending ?? 0}
+                {" · "}
+                {t("worker_batch_failed")}:{" "}
+                {workerStats.data?.link.batch?.failed ?? 0}
+              </p>
             </div>
           </div>
         </div>
