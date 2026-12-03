@@ -7,6 +7,8 @@ import Link from "next/link";
 import {
   atLeastOneFormatAvailable,
   formatAvailable,
+  getFailedFormatKeys,
+  getFormatFailureReason,
   isPreservationPending,
 } from "@linkwarden/lib/formatStats";
 import PreservedFormatRow from "@/components/PreserverdFormatRow";
@@ -48,6 +50,14 @@ type Props = {
   setMode?: Function;
   onUpdateArchive?: () => void;
   onOpenScriptLink: (url: string) => void;
+};
+
+const FAILED_FORMAT_META: Record<string, { icon: string; labelKey: string }> = {
+  preview: { icon: "bi-file-earmark-image", labelKey: "preview_unavailable" },
+  image: { icon: "bi-file-earmark-image", labelKey: "screenshot" },
+  pdf: { icon: "bi-file-earmark-pdf", labelKey: "pdf" },
+  readable: { icon: "bi-file-earmark-text", labelKey: "readable" },
+  monolith: { icon: "bi-filetype-html", labelKey: "webpage" },
 };
 
 export default function LinkDetails({
@@ -559,6 +569,50 @@ export default function LinkDetails({
                     />
                     <Separator className="my-3" />
                   </>
+                ) : undefined}
+
+                {!isPublicRoute &&
+                (permissions === true || permissions?.canUpdate) &&
+                getFailedFormatKeys(link).length > 0 ? (
+                  <div className="flex flex-col gap-2 mb-2">
+                    <p className="text-sm text-error flex items-center gap-2">
+                      <i className="bi-exclamation-triangle" />
+                      {t("preservation_failed_formats")}
+                    </p>
+                    {getFailedFormatKeys(link).map((formatKey) => {
+                      const reason = getFormatFailureReason(link, formatKey);
+                      const meta = FAILED_FORMAT_META[formatKey];
+                      return (
+                        <div
+                          key={formatKey}
+                          className="rounded-md border border-error/30 bg-error/5 p-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-medium flex items-center gap-2">
+                              <i className={meta?.icon ?? "bi-file-earmark"} />
+                              {t(meta?.labelKey ?? formatKey)}
+                            </p>
+                            {onUpdateArchive && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-error h-7 px-2"
+                                onClick={onUpdateArchive}
+                              >
+                                <i className="bi-arrow-clockwise mr-1" />
+                                {t("retry_preservation")}
+                              </Button>
+                            )}
+                          </div>
+                          {reason && (
+                            <p className="text-xs text-neutral mt-1 break-words">
+                              {reason}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 ) : undefined}
 
                 {!isReady() && !atLeastOneFormatAvailable(link) ? (

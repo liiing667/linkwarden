@@ -1,96 +1,25 @@
 import { Page } from "playwright";
 import { createFile } from "@linkwarden/filesystem";
 import { prisma } from "@linkwarden/prisma";
-import { LinkWithCollectionOwnerAndTags } from "@linkwarden/types/global";
+import { Link } from "@linkwarden/prisma/client";
 import { ArchivalSettings } from "@linkwarden/types/global";
 
-const handleScreenshotAndPdf = async (
-  link: LinkWithCollectionOwnerAndTags,
-  page: Page,
-  archivalSettings: ArchivalSettings
-) => {
+export const SCREENSHOT_PATH = (collectionId: number, linkId: number) =>
+  `archives/${collectionId}/${linkId}.jpeg`;
+
+export const PDF_PATH = (collectionId: number, linkId: number) =>
+  `archives/${collectionId}/${linkId}.pdf`;
+
+const bufferLimitMB = (envName: string, fallback: number) =>
+  Number(process.env[envName]) || fallback;
+
+/**
+ * Scroll the page to the bottom so full-page captures include lazily loaded
+ * content. The scroll loop is raced against a timeout so a page that keeps
+ * reporting a growing height cannot stall the whole submission.
+ */
+export const autoScrollPage = async (page: Page): Promise<void> => {
   await page.evaluate(autoScroll, Number(process.env.AUTOSCROLL_TIMEOUT) || 30);
-
-  // Check if the user hasn't deleted the link by the time we're done scrolling
-  const linkExists = await prisma.link.findUnique({
-    where: { id: link.id },
-  });
-  if (linkExists) {
-    const processingPromises = [];
-
-    if (
-      archivalSettings.archiveAsScreenshot &&
-      !link.image?.startsWith("archive")
-    ) {
-      processingPromises.push(
-        page
-          .screenshot({ fullPage: true, type: "jpeg" })
-          .then(async (screenshot) => {
-            if (
-              Buffer.byteLength(screenshot) >
-              1024 * 1024 * Number(process.env.SCREENSHOT_MAX_BUFFER || 100)
-            )
-              return console.log(
-                "Error archiving as Screenshot: Buffer size exceeded"
-              );
-
-            await createFile({
-              data: screenshot,
-              filePath: `archives/${linkExists.collectionId}/${link.id}.jpeg`,
-            });
-            await prisma.link.update({
-              where: { id: link.id },
-              data: {
-                image: archivalSettings.archiveAsScreenshot
-                  ? `archives/${linkExists.collectionId}/${link.id}.jpeg`
-                  : undefined,
-              },
-            });
-          })
-      );
-    }
-
-    const margins = {
-      top: process.env.PDF_MARGIN_TOP || "15px",
-      bottom: process.env.PDF_MARGIN_BOTTOM || "15px",
-    };
-
-    if (archivalSettings.archiveAsPDF && !link.pdf?.startsWith("archive")) {
-      processingPromises.push(
-        page
-          .pdf({
-            width: "1366px",
-            height: "1931px",
-            printBackground: true,
-            margin: margins,
-          })
-          .then(async (pdf) => {
-            if (
-              Buffer.byteLength(pdf) >
-              1024 * 1024 * Number(process.env.PDF_MAX_BUFFER || 100)
-            )
-              return console.log(
-                "Error archiving as PDF: Buffer size exceeded"
-              );
-
-            await createFile({
-              data: pdf,
-              filePath: `archives/${linkExists.collectionId}/${link.id}.pdf`,
-            });
-
-            await prisma.link.update({
-              where: { id: link.id },
-              data: {
-                pdf: archivalSettings.archiveAsPDF
-                  ? `archives/${linkExists.collectionId}/${link.id}.pdf`
-                  : undefined,
-              },
-            });
-          })
-      );
-    }
-    await Promise.allSettled(processingPromises);
-  }
 };
 
 const autoScroll = async (AUTOSCROLL_TIMEOUT: number) => {
@@ -116,6 +45,129 @@ const autoScroll = async (AUTOSCROLL_TIMEOUT: number) => {
   });
 
   await Promise.race([scrollingPromise, timeoutPromise]);
+};
+
+/**
+ * Capture a full-page JPEG screenshot, store it and persist the path. Throws
+ * with an understandable message when capture/storage/persistence fails so
+ * the caller can record a per-format failure without aborting other formats.
+ */
+export const handleScreenshot = async (
+  link: Pick<Link, "id" | "collectionId">,
+  page: Page
+): Promise<string> => {
+  const maxMB = bufferLimitMB("SCREENSHOT_MAX_BUFFER", 100);
+  const screenshot = await page.screenshot({ fullPage: true, type: "jpeg" });
+
+  if (Buffer.byteLength(screenshot) > 1024 * 1024 * maxMB) {
+    throw new Error(
+      `Screenshot is larger than the ${maxMB} MB buffer limit (SCREENSHOT_MAX_BUFFER).`
+    );
+  }
+
+  const filePath = SCREENSHOT_PATH(link.collectionId, link.id);
+  await createFile({ data: screenshot, filePath });
+  await prisma.link.update({
+    where: { id: link.id },
+    data: { image: filePath },
+  });
+
+  return filePath;
+};
+
+/**
+ * Render the page to PDF, store it and persist the path. Failures throw so
+ * the submission records a reason instead of silently dropping the format.
+ */
+export const handlePdf = async (
+  link: Pick<Link, "id" | "collectionId">,
+  page: Page
+): Promise<string> => {
+  const maxMB = bufferLimitMB("PDF_MAX_BUFFER", 100);
+
+  const margins = {
+    top: process.env.PDF_MARGIN_TOP || "15px",
+    bottom: process.env.PDF_MARGIN_BOTTOM || "15px",
+  };
+
+  const pdf = await page.pdf({
+    width: "1366px",
+    height: "1931px",
+    printBackground: true,
+    margin: margins,
+  });
+
+  if (Buffer.byteLength(pdf) > 1024 * 1024 * maxMB) {
+    throw new Error(
+      `PDF is larger than the ${maxMB} MB buffer limit (PDF_MAX_BUFFER).`
+    );
+  }
+
+  const filePath = PDF_PATH(link.collectionId, link.id);
+  await createFile({ data: pdf, filePath });
+  await prisma.link.update({
+    where: { id: link.id },
+    data: { pdf: filePath },
+  });
+
+  return filePath;
+};
+
+export interface FormatTaskOutcome {
+  ok: boolean;
+  path?: string;
+  error?: string;
+}
+
+/**
+ * Backwards-compatible orchestrator: scroll once, then run screenshot and PDF
+ * independently so one format's failure never prevents the other. Unlike the
+ * previous implementation it returns each format's outcome instead of
+ * swallowing rejections via `Promise.allSettled`.
+ */
+const handleScreenshotAndPdf = async (
+  link: Link,
+  page: Page,
+  archivalSettings: ArchivalSettings
+): Promise<{ image?: FormatTaskOutcome; pdf?: FormatTaskOutcome }> => {
+  await autoScrollPage(page);
+
+  const linkExists = await prisma.link.findUnique({
+    where: { id: link.id },
+  });
+  if (!linkExists) return {};
+
+  const outcomes: { image?: FormatTaskOutcome; pdf?: FormatTaskOutcome } = {};
+
+  if (
+    archivalSettings.archiveAsScreenshot &&
+    !link.image?.startsWith("archive")
+  ) {
+    try {
+      outcomes.image = {
+        ok: true,
+        path: await handleScreenshot(linkExists, page),
+      };
+    } catch (error) {
+      outcomes.image = {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  if (archivalSettings.archiveAsPDF && !link.pdf?.startsWith("archive")) {
+    try {
+      outcomes.pdf = { ok: true, path: await handlePdf(linkExists, page) };
+    } catch (error) {
+      outcomes.pdf = {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  return outcomes;
 };
 
 export default handleScreenshotAndPdf;

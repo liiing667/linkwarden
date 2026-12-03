@@ -26,7 +26,10 @@ export default function PreservationPageContent() {
         className={`bg-base-200 overflow-y-auto w-screen h-[calc(100vh-3.1rem)] mt-[3.1rem]`}
         ref={scrollRef}
       >
-        <PreservationContent link={link} format={Number(router.query.format)} />
+        <PreservationContent
+          link={link}
+          format={router.query.format ? Number(router.query.format) : undefined}
+        />
       </div>
     </div>
   );

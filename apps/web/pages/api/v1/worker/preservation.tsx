@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import verifyUser from "@/lib/api/verifyUser";
 import { prisma } from "@linkwarden/prisma";
+import { Prisma } from "@linkwarden/prisma/client";
 import { DeletePreservationsSchema } from "@linkwarden/lib/schemaValidation";
 import { removeFiles } from "@linkwarden/filesystem";
 import { ArchivalSettings } from "@linkwarden/types/global";
@@ -57,6 +58,7 @@ export default async function links(req: NextApiRequest, res: NextApiResponse) {
             preview: null,
             lastPreserved: null,
             indexVersion: null,
+            preservation: Prisma.DbNull,
           },
         });
 
@@ -156,6 +158,7 @@ export default async function links(req: NextApiRequest, res: NextApiResponse) {
                   : link.monolith,
               lastPreserved: null,
               indexVersion: null,
+              preservation: Prisma.DbNull,
             },
           });
         }

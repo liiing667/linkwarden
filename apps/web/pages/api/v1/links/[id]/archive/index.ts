@@ -2,9 +2,9 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { prisma } from "@linkwarden/prisma";
 import verifyUser from "@/lib/api/verifyUser";
 import isValidUrl from "@/lib/shared/isValidUrl";
-import { UsersAndCollections } from "@linkwarden/prisma/client";
+import { Prisma, UsersAndCollections } from "@linkwarden/prisma/client";
 import getPermission from "@/lib/api/getPermission";
-import { removeFiles } from "@linkwarden/filesystem";
+import { getIncrementalRetryReset } from "@linkwarden/lib/preservationSubmission";
 
 export default async function links(req: NextApiRequest, res: NextApiResponse) {
   const user = await verifyUser({ req, res });
@@ -48,37 +48,31 @@ export default async function links(req: NextApiRequest, res: NextApiResponse) {
         response: "Invalid URL.",
       });
 
+    // Incremental, retryable submission: only format columns that do not
+    // already point at a stored artifact are queued again. Columns holding
+    // successful paths (and their files) are left untouched, so retrying
+    // after e.g. a screenshot failure can no longer wipe the webpage or
+    // readable archives that already succeeded. The worker runs a fresh
+    // submission and records per-format outcomes with reasons.
+    const retryReset = getIncrementalRetryReset(link);
+    const retriedFormats = Object.keys(retryReset);
+
     await prisma.link.update({
       where: {
         id: link.id,
       },
       data: {
-        image: null,
-        pdf: null,
-        readable: null,
-        monolith: null,
-        preview: null,
+        ...retryReset,
         lastPreserved: null,
         indexVersion: null,
+        preservation: Prisma.DbNull,
         clientSide: false,
       },
     });
 
-    await removeFiles(link.id, link.collection.id);
-
     return res.status(200).json({
       response: "Link is being archived.",
+      retriedFormats,
     });
   }
 }
-
-const getTimezoneDifferenceInMinutes = (future: Date, past: Date) => {
-  const date1 = new Date(future);
-  const date2 = new Date(past);
-
-  const diffInMilliseconds = Math.abs(date1.getTime() - date2.getTime());
-
-  const diffInMinutes = diffInMilliseconds / (1000 * 60);
-
-  return diffInMinutes;
-};

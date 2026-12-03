@@ -15,7 +15,8 @@ type LinksAndCollectionAndOwner = Link & {
 const handleArchivePreview = async (
   link: LinksAndCollectionAndOwner,
   page: Page
-) => {
+): Promise<string | null> => {
+  const previewPath = `archives/preview/${link.collectionId}/${link.id}.jpeg`;
   let ogImageUrl = await page.evaluate(() => {
     const metaTag = document.querySelector('meta[property="og:image"]');
     return metaTag ? (metaTag as any).content : null;
@@ -59,21 +60,30 @@ const handleArchivePreview = async (
           Buffer.byteLength(screenshot) >
           1024 * 1024 * Number(process.env.PREVIEW_MAX_BUFFER || 10)
         )
-          return console.log("Error generating preview: Buffer size exceeded");
+          throw new Error(
+            `Preview image is larger than the ${
+              process.env.PREVIEW_MAX_BUFFER || 10
+            } MB buffer limit (PREVIEW_MAX_BUFFER).`
+          );
 
         await createFile({
           data: screenshot,
-          filePath: `archives/preview/${link.collectionId}/${link.id}.jpeg`,
+          filePath: previewPath,
         });
 
         await prisma.link.update({
           where: { id: link.id },
           data: {
-            preview: `archives/preview/${link.collectionId}/${link.id}.jpeg`,
+            preview: previewPath,
           },
         });
       });
+
+    return previewPath;
   }
+
+  if (previewGenerated) return previewPath;
+  return null;
 };
 
 export default handleArchivePreview;

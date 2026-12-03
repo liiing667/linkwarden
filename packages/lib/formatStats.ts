@@ -1,5 +1,46 @@
 import { LinkIncludingShortenedCollectionAndTags } from "@linkwarden/types/global";
 import { Link } from "@linkwarden/prisma/client";
+import {
+  getFormatFailureReason as readFormatFailureReason,
+  getPreservationState as readPreservationState,
+  readPreservationSubmission,
+  type PreservationFormatKey,
+} from "./preservationSubmission";
+
+export type PreservationFormatColumn =
+  "image" | "pdf" | "readable" | "monolith" | "preview";
+
+export type PreservationLinkLike = {
+  preservation?: unknown;
+};
+
+/** The latest preservation submission record for a link, if any. */
+export const getPreservationSubmission = (
+  link: PreservationLinkLike | null | undefined
+) => readPreservationSubmission(link?.preservation);
+
+/** Aggregate state ("complete" | "partial" | "failed") of the latest run. */
+export const getLinkPreservationState = (
+  link: PreservationLinkLike | null | undefined
+) => readPreservationState(link);
+
+/**
+ * Understandable reason why a specific format failed in the latest submission,
+ * or `null` when it succeeded / was not attempted / no record exists.
+ */
+export const getFormatFailureReason = (
+  link: (Link | LinkIncludingShortenedCollectionAndTags | null | undefined) &
+    PreservationLinkLike,
+  format: PreservationFormatColumn
+): string | null =>
+  readFormatFailureReason(link, format as PreservationFormatKey);
+
+/** True when the latest submission produced at least one failed format. */
+export const hasFailedPreservationFormats = (
+  link: PreservationLinkLike | null | undefined
+): boolean =>
+  getLinkPreservationState(link) === "partial" ||
+  getLinkPreservationState(link) === "failed";
 
 export function formatAvailable(
   link: Link | LinkIncludingShortenedCollectionAndTags,
@@ -24,10 +65,10 @@ export const isPreservationPending = (
 ) =>
   Boolean(
     link &&
-      typeof link.id === "number" &&
-      link.id > 0 &&
-      link.url &&
-      !link.lastPreserved
+    typeof link.id === "number" &&
+    link.id > 0 &&
+    link.url &&
+    !link.lastPreserved
   );
 
 /**

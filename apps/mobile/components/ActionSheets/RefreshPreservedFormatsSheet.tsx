@@ -65,8 +65,8 @@ export default function RefreshPreservedFormatsSheet(
 
       <View className="px-8 pb-5">
         <Text className="text-base-content">
-          This will delete the current preserved formats and re-preserve this
-          link.
+          This re-runs preservation for the missing or failed formats. Formats
+          that already succeeded are kept.
         </Text>
 
         <Button

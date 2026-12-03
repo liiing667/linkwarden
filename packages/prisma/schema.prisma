@@ -195,6 +195,9 @@ model Link {
   metaDescription String?
   indexVersion    Int?
   lastPreserved   DateTime?
+  // Outcome of the latest preservation submission: per-format statuses and
+  // human-readable failure reasons, all produced by the same worker run.
+  preservation    Json?
   importDate      DateTime?
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @default(now()) @updatedAt

@@ -3,20 +3,52 @@ import clsx from "clsx";
 import { useRouter } from "next/router";
 import { useTranslation } from "next-i18next";
 import { BeatLoader } from "react-spinners";
+import toast from "react-hot-toast";
 import getPreservedFormatUrl from "@linkwarden/lib/getPreservedFormatUrl";
 import { useConfig } from "@linkwarden/router/config";
+import { useUpdateArchive } from "@linkwarden/router/links";
+import usePermissions from "@/hooks/usePermissions";
 import ReadableView from "@/components/Preservation/ReadableView";
 import { PreservationSkeleton } from "../Skeletons";
+import { Button } from "@/components/ui/button";
 import {
   LinkIncludingShortenedCollectionAndTags,
   ArchivedFormat,
 } from "@linkwarden/types/global";
-import { formatAvailable } from "@linkwarden/lib/formatStats";
+import {
+  formatAvailable,
+  getFormatFailureReason,
+} from "@linkwarden/lib/formatStats";
 import getLinkTypeFromFormat from "@linkwarden/lib/getLinkTypeFromFormat";
 
 type Props = {
   link?: LinkIncludingShortenedCollectionAndTags;
-  format: ArchivedFormat;
+  format?: ArchivedFormat;
+};
+
+const ALL_FORMATS = [
+  ArchivedFormat.readability,
+  ArchivedFormat.monolith,
+  ArchivedFormat.jpeg,
+  ArchivedFormat.png,
+  ArchivedFormat.pdf,
+];
+
+// Direct visits to /preserved/[id] carry no ?format=. Land on the first
+// format that actually has a preserved file instead of always assuming
+// readability (which may be the one format that failed).
+const resolvePreferredFormat = (
+  link?: LinkIncludingShortenedCollectionAndTags
+): ArchivedFormat => {
+  if (!link) return ArchivedFormat.readability;
+  if (formatAvailable(link, "readable")) return ArchivedFormat.readability;
+  if (formatAvailable(link, "monolith")) return ArchivedFormat.monolith;
+  if (formatAvailable(link, "image"))
+    return link.image?.endsWith("png")
+      ? ArchivedFormat.png
+      : ArchivedFormat.jpeg;
+  if (formatAvailable(link, "pdf")) return ArchivedFormat.pdf;
+  return ArchivedFormat.readability;
 };
 
 export const PreservationContent: React.FC<Props> = ({ link, format }) => {
@@ -36,7 +68,7 @@ export const PreservationContent: React.FC<Props> = ({ link, format }) => {
   const prevFormatRef = useRef<ArchivedFormat | undefined>(undefined);
 
   const [currentFormat, setCurrentFormat] = useState<ArchivedFormat>(
-    format ?? ArchivedFormat.readability
+    Number.isFinite(format) ? format : ArchivedFormat.readability
   );
 
   useEffect(() => {
@@ -44,24 +76,38 @@ export const PreservationContent: React.FC<Props> = ({ link, format }) => {
 
     if (router.query.format) {
       const query = Number(router.query.format as string);
-      const allFormats = [
-        ArchivedFormat.readability,
-        ArchivedFormat.monolith,
-        ArchivedFormat.jpeg,
-        ArchivedFormat.png,
-        ArchivedFormat.pdf,
-      ];
-
-      if (allFormats.includes(query)) {
+      if (ALL_FORMATS.includes(query)) {
         setCurrentFormat(query);
         return;
       }
     }
 
-    if (format !== undefined) {
+    if (format !== undefined && Number.isFinite(format)) {
       setCurrentFormat(format);
+      return;
     }
-  }, [router.query.format, router.isReady, format]);
+
+    setCurrentFormat(resolvePreferredFormat(link));
+  }, [router.query.format, router.isReady, format, link]);
+
+  const permissions = usePermissions(link?.collection?.id as number);
+  const updateArchiveMutation = useUpdateArchive();
+  const canRetryFormat =
+    permissions === true || Boolean(permissions?.canUpdate);
+
+  const handleRetryFormat = async () => {
+    if (!link?.id || updateArchiveMutation.isPending) return;
+
+    const load = toast.loading(t("sending_request"));
+    try {
+      await updateArchiveMutation.mutateAsync(link.id as number);
+      toast.success(t("link_being_archived"));
+    } catch (error: any) {
+      toast.error(error?.message || t("refresh_preserved_formats"));
+    } finally {
+      toast.dismiss(load);
+    }
+  };
 
   useEffect(() => {
     if (prevFormatRef.current !== currentFormat) {
@@ -255,24 +301,63 @@ export const PreservationContent: React.FC<Props> = ({ link, format }) => {
 
   return (
     <div className="relative bg-base-200">
-      {formatAvailable(link, getLinkTypeFromFormat(format)) ? (
+      {formatAvailable(link, getLinkTypeFromFormat(currentFormat)) ? (
         renderFormat()
-      ) : link[getLinkTypeFromFormat(format)] === "unavailable" ? (
-        <div className="w-full h-[calc(100vh-3.1rem)] flex flex-col justify-center p-10">
-          <p className="text-center text-2xl font-bold">404</p>
-          <p className="text-center text-lg">Format not available...</p>
-        </div>
       ) : (
         <div
           className={`w-full h-[calc(100vh-3.1rem)] flex flex-col justify-center p-10`}
         >
-          <BeatLoader
-            color="oklch(var(--p))"
-            className="mx-auto mb-3"
-            size={30}
-          />
-          <p className="text-center text-xl">{t("preservation_in_queue")}</p>
-          <p className="text-center text-lg">{t("check_back_later")}</p>
+          {(() => {
+            const formatKey = getLinkTypeFromFormat(currentFormat);
+            const failureReason = getFormatFailureReason(link, formatKey);
+            const markedUnavailable = link[formatKey] === "unavailable";
+
+            if (failureReason || markedUnavailable) {
+              return (
+                <div className="max-w-xl mx-auto flex flex-col items-center text-center gap-3">
+                  <p className="text-center text-2xl font-bold">
+                    {t("preservation_format_unavailable")}
+                  </p>
+                  {failureReason ? (
+                    <p className="text-center text-base text-error whitespace-pre-wrap">
+                      {failureReason}
+                    </p>
+                  ) : (
+                    <p className="text-center text-lg">
+                      {t("format_not_available")}
+                    </p>
+                  )}
+                  <p className="text-center text-sm text-neutral">
+                    {t("preservation_retry_keeps_successes")}
+                  </p>
+                  {canRetryFormat && (
+                    <Button
+                      onClick={handleRetryFormat}
+                      disabled={updateArchiveMutation.isPending}
+                      className="mt-2"
+                    >
+                      <i className="bi-arrow-clockwise mr-2" />
+                      {t("retry_preservation")}
+                    </Button>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <>
+                <BeatLoader
+                  color="oklch(var(--p))"
+                  className="mx-auto mb-3"
+                  size={30}
+                />
+                <p className="text-center text-xl">
+                  {t("preservation_in_queue")}
+                </p>
+                <p className="text-center text-lg">{t("check_back_later")}</p>
+              </>
+            );
+          })()}
         </div>
       )}
     </div>

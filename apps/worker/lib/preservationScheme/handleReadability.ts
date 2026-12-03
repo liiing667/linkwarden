@@ -10,7 +10,7 @@ const handleReadability = async (
   content: string,
   link: Link,
   keepContent?: boolean
-) => {
+): Promise<string | null> => {
   const TEXT_CONTENT_LIMIT = Number(process.env.TEXT_CONTENT_LIMIT);
 
   const window = new JSDOM("").window;
@@ -34,6 +34,12 @@ const handleReadability = async (
       })
     )?.collectionId;
 
+    if (!collectionId) {
+      throw new Error(
+        "Could not determine the link's collection for readability output."
+      );
+    }
+
     if (article && keepContent) {
       article.content = cleanedUpContent;
     }
@@ -44,8 +50,10 @@ const handleReadability = async (
       Buffer.byteLength(data, "utf8") >
       1024 * 1024 * Number(process.env.READABILITY_MAX_BUFFER || 100)
     )
-      return console.error(
-        "Error archiving as Readability: Buffer size exceeded"
+      throw new Error(
+        `Readable content is larger than the ${
+          process.env.READABILITY_MAX_BUFFER || 100
+        } MB buffer limit (READABILITY_MAX_BUFFER).`
       );
 
     await createFile({
@@ -60,7 +68,13 @@ const handleReadability = async (
         textContent: articleText,
       },
     });
+
+    return `archives/${collectionId}/${link.id}_readability.json`;
   }
+
+  // No extractable article text; the caller records this as a failed format
+  // with an understandable reason.
+  return null;
 };
 
 export default handleReadability;

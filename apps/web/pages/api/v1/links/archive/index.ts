@@ -3,6 +3,7 @@ import verifyUser from "@/lib/api/verifyUser";
 import { prisma } from "@linkwarden/prisma";
 import { LinkArchiveActionSchema } from "@linkwarden/lib/schemaValidation";
 import { removeFiles } from "@linkwarden/filesystem";
+import { Prisma } from "@linkwarden/prisma/client";
 
 export default async function links(req: NextApiRequest, res: NextApiResponse) {
   const user = await verifyUser({ req, res });
@@ -80,6 +81,7 @@ export default async function links(req: NextApiRequest, res: NextApiResponse) {
             preview: null,
             lastPreserved: null,
             indexVersion: null,
+            preservation: Prisma.DbNull,
           },
         });
 
